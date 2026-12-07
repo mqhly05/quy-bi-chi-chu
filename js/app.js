@@ -12,6 +12,7 @@
   const els = {
     viewport: $('#viewport'),
     pages: $('#pages'),
+    flipSheet: $('#flip-sheet'),
     chapterTitle: $('#chapter-title'),
     pageStatus: $('#page-status'),
     chapterStatus: $('#chapter-status'),
@@ -33,6 +34,7 @@
 
   const state = {
     chapters: [],
+    volumes: [],
     chapter: 0,
     page: 0,
     pages: 1,
@@ -41,6 +43,7 @@
     theme: 'light',
     token: 0,
     loading: false,
+    flipping: false,
   };
 
   let saveTimer = null;
@@ -91,33 +94,99 @@
 
   /* ---------------- mục lục ---------------- */
 
+  function volumeName(n) {
+    const vol = state.volumes.find((v) => v.n === n);
+    return vol ? vol.title : `Quyển ${n}`;
+  }
+
+  function chapterLabel(ch) {
+    if (!ch) return '';
+    if (ch.kind === 'cover') return ch.title;
+    const q = ch.volume ? `Q${ch.volume}` : '';
+    if (ch.kind === 'chapter') return `${q} · Chương ${ch.number}: ${ch.title}`;
+    return `${q} · ${ch.title}`;
+  }
+
+  function buildChapterItem(chapter, i) {
+    const li = document.createElement('li');
+    li.dataset.index = String(i);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    const num = document.createElement('span');
+    num.className = 'num';
+    num.textContent = chapter.kind === 'cover' ? '★' : chapter.kind === 'note' ? '✎' : String(chapter.number);
+    const title = document.createElement('span');
+    title.className = 't';
+    title.textContent = chapter.title;
+    btn.append(num, title);
+    btn.addEventListener('click', () => {
+      closeDrawer();
+      loadChapter(i, 0);
+    });
+    li.appendChild(btn);
+    return li;
+  }
+
   function renderChapterList() {
     const frag = document.createDocumentFragment();
-    state.chapters.forEach((chapter, i) => {
-      const li = document.createElement('li');
-      li.dataset.index = String(i);
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      const num = document.createElement('span');
-      num.className = 'num';
-      num.textContent = i === 0 ? '★' : String(i);
-      const title = document.createElement('span');
-      title.className = 't';
-      title.textContent = chapter.title;
-      btn.append(num, title);
-      btn.addEventListener('click', () => {
-        closeDrawer();
-        loadChapter(i, 0);
-      });
-      li.appendChild(btn);
-      frag.appendChild(li);
+
+    // Trang bìa đứng riêng, không thuộc quyển nào
+    const cover = state.chapters.findIndex((c) => c.kind === 'cover');
+    if (cover !== -1) frag.appendChild(buildChapterItem(state.chapters[cover], cover));
+
+    // Gom chương theo quyển
+    const groups = new Map();
+    state.chapters.forEach((ch, i) => {
+      if (ch.kind === 'cover') return;
+      const v = ch.volume || 1;
+      if (!groups.has(v)) groups.set(v, []);
+      groups.get(v).push({ ch, i });
     });
-    els.chapterList.appendChild(frag);
+
+    for (const [v, items] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
+      const li = document.createElement('li');
+      li.className = 'vol collapsed';
+      li.dataset.volume = String(v);
+
+      const head = document.createElement('button');
+      head.type = 'button';
+      head.className = 'vol-head';
+      const badge = document.createElement('span');
+      badge.className = 'vol-badge';
+      badge.textContent = 'Q' + v;
+      const name = document.createElement('span');
+      name.className = 'vol-name';
+      name.textContent = volumeName(v);
+      const count = document.createElement('span');
+      count.className = 'vol-count';
+      count.textContent = `${items.length} chương`;
+      const chev = document.createElement('span');
+      chev.className = 'chev';
+      chev.textContent = '▾';
+      head.append(badge, name, count, chev);
+      head.addEventListener('click', () => li.classList.toggle('collapsed'));
+
+      const ul = document.createElement('ul');
+      ul.className = 'vol-chapters';
+      for (const { ch, i } of items) ul.appendChild(buildChapterItem(ch, i));
+
+      li.append(head, ul);
+      frag.appendChild(li);
+    }
+
+    els.chapterList.replaceChildren(frag);
   }
 
   function markCurrentChapter() {
-    for (const li of els.chapterList.children) {
-      li.classList.toggle('current', Number(li.dataset.index) === state.chapter);
+    const current = state.chapter;
+    for (const li of els.chapterList.querySelectorAll('li[data-index]')) {
+      li.classList.toggle('current', Number(li.dataset.index) === current);
+    }
+    for (const vol of els.chapterList.querySelectorAll('li.vol')) {
+      const isCurrent = [...vol.querySelectorAll('li[data-index]')]
+        .some((li) => Number(li.dataset.index) === current);
+      vol.classList.toggle('current', isCurrent);
+      if (isCurrent) vol.classList.remove('collapsed');
     }
   }
 
@@ -160,7 +229,13 @@
 
   function setPage(n, opts = {}) {
     state.page = clamp(n, 0, state.pages - 1);
-    applyTransform();
+    if (opts.instant) {
+      els.pages.classList.add('no-anim');
+      applyTransform();
+      requestAnimationFrame(() => els.pages.classList.remove('no-anim'));
+    } else {
+      applyTransform();
+    }
     updateUI();
     if (opts.save !== false) {
       persist();
@@ -169,10 +244,13 @@
   }
 
   function updateUI() {
+    const ch = state.chapters[state.chapter];
     els.pageStatus.textContent = `Trang ${state.page + 1}/${state.pages}`;
-    els.chapterStatus.textContent = state.chapter === 0
+    els.chapterStatus.textContent = !ch || ch.kind === 'cover'
       ? 'Giới thiệu'
-      : `Chương ${state.chapter}/${state.chapters.length - 1}`;
+      : ch.kind === 'note'
+        ? `Q${ch.volume} · Ghi chú`
+        : `Q${ch.volume} · Chương ${ch.number}`;
 
     const overall = (state.chapter + (state.pages > 1 ? state.page / state.pages : 0))
       / Math.max(1, state.chapters.length);
@@ -204,7 +282,7 @@
     const token = ++state.token;
     state.loading = true;
     state.chapter = index;
-    els.chapterTitle.textContent = state.chapters[index].title;
+    els.chapterTitle.textContent = chapterLabel(state.chapters[index]);
     markCurrentChapter();
 
     els.pages.classList.add('fading', 'no-anim');
@@ -262,15 +340,52 @@
 
   /* ---------------- điều hướng ---------------- */
 
+  const reduceMotion = () =>
+    Boolean(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  function flipTo(target, dir) {
+    target = clamp(target, 0, state.pages - 1);
+    if (target === state.page) return;
+    if (!els.flipSheet || reduceMotion()) {
+      setPage(target);
+      return;
+    }
+
+    state.flipping = true;
+    const sheet = els.flipSheet;
+    sheet.className = 'flip-sheet running ' + (dir === 'next' ? 'flip-next' : 'flip-prev');
+    void sheet.offsetWidth; // buộc trình duyệt chạy lại animation
+
+    let swapped = false;
+    let finished = false;
+    const swap = () => {
+      if (swapped) return;
+      swapped = true;
+      setPage(target, { instant: true });
+    };
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      swap();
+      sheet.className = 'flip-sheet';
+      state.flipping = false;
+    };
+
+    // đổi nội dung lúc trang đang dựng đứng (giữa animation)
+    setTimeout(swap, 300);
+    setTimeout(finish, 900);
+    sheet.addEventListener('animationend', finish, { once: true });
+  }
+
   function goNext() {
-    if (state.loading) return;
-    if (state.page < state.pages - 1) setPage(state.page + 1);
+    if (state.loading || state.flipping) return;
+    if (state.page < state.pages - 1) flipTo(state.page + 1, 'next');
     else if (state.chapter < state.chapters.length - 1) loadChapter(state.chapter + 1, 0);
   }
 
   function goPrev() {
-    if (state.loading) return;
-    if (state.page > 0) setPage(state.page - 1);
+    if (state.loading || state.flipping) return;
+    if (state.page > 0) flipTo(state.page - 1, 'prev');
     else if (state.chapter > 0) loadChapter(state.chapter - 1, 'last');
   }
 
@@ -300,9 +415,30 @@
 
   function filterChapters() {
     const q = norm(els.search.value.trim());
-    for (const li of els.chapterList.children) {
-      const title = norm(state.chapters[Number(li.dataset.index)].title);
-      li.classList.toggle('hidden', Boolean(q) && !title.includes(q));
+
+    for (const li of els.chapterList.querySelectorAll('li[data-index]')) {
+      const ch = state.chapters[Number(li.dataset.index)];
+      const hay = norm([
+        ch.kind === 'cover' ? 'bia gioi thieu' : '',
+        ch.volume ? 'q' + ch.volume + ' quyen ' + ch.volume + ' ' + volumeName(ch.volume) : '',
+        ch.number == null ? '' : 'chuong ' + ch.number,
+        ch.title,
+      ].join(' '));
+      const match = !q || hay.includes(q);
+      li.classList.toggle('hidden', !match);
+      const vol = li.closest('li.vol');
+      if (vol && match) vol.dataset.hasMatch = '1';
+    }
+
+    for (const vol of els.chapterList.querySelectorAll('li.vol')) {
+      if (!q) {
+        vol.classList.remove('hidden');
+      } else {
+        const has = vol.dataset.hasMatch === '1';
+        vol.classList.toggle('hidden', !has);
+        vol.classList.toggle('collapsed', !has);
+      }
+      delete vol.dataset.hasMatch;
     }
   }
 
@@ -428,6 +564,7 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       state.chapters = data.chapters;
+      state.volumes = data.volumes || [];
       renderChapterList();
 
       const hash = parseHash();

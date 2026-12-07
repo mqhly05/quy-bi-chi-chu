@@ -242,6 +242,8 @@ body {
   min-width: 0;
   height: 100%;
   overflow: hidden;
+  position: relative;
+  perspective: 1800px;
 }
 
 .pages {
@@ -258,6 +260,66 @@ body {
 }
 .pages.fading { opacity: 0; }
 .pages.no-anim { transition: none; }
+
+/* ---------- lật trang 3D ---------- */
+
+.flip-sheet {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: none;
+  transform-style: preserve-3d;
+  pointer-events: none;
+}
+.flip-sheet.running { display: block; }
+
+.flip-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  background-color: #e8dcc0;
+  background-image:
+    linear-gradient(var(--page-tint), var(--page-tint)),
+    var(--page-img);
+  background-size: cover;
+  background-position: center;
+}
+.flip-face.front {
+  box-shadow: inset 0 0 70px rgba(60, 35, 5, .22);
+}
+.flip-face.front::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to right, rgba(0, 0, 0, .22), transparent 42%);
+}
+.flip-face.back {
+  transform: rotateY(180deg);
+  background-image:
+    linear-gradient(rgba(0, 0, 0, .16), rgba(0, 0, 0, .16)),
+    linear-gradient(var(--page-tint), var(--page-tint)),
+    var(--page-img);
+}
+
+.flip-next.running {
+  transform-origin: left center;
+  animation: flip-next .62s cubic-bezier(.42, .02, .35, 1) both;
+}
+@keyframes flip-next {
+  from { transform: rotateY(0deg); }
+  to { transform: rotateY(-180deg); }
+}
+
+.flip-prev.running {
+  transform-origin: left center;
+  animation: flip-prev .62s cubic-bezier(.42, .02, .35, 1) both;
+}
+@keyframes flip-prev {
+  0% { transform: rotateY(-180deg); opacity: 1; }
+  82% { opacity: 1; }
+  100% { transform: rotateY(0deg); opacity: 0; }
+}
 
 /* ---------- nội dung chương ---------- */
 
@@ -477,7 +539,56 @@ body {
 }
 .chapter-list li { margin: 0; }
 .chapter-list li.hidden { display: none; }
-.chapter-list button {
+
+/* nhóm theo quyển */
+
+.chapter-list .vol { margin: 0; }
+.chapter-list .vol-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 11px 16px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: .82rem;
+  font-weight: 600;
+  letter-spacing: .02em;
+  text-align: left;
+  cursor: pointer;
+}
+.chapter-list .vol-head:hover { background: var(--hover); }
+.vol-badge {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-size: .68rem;
+  font-weight: 600;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.vol-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--serif);
+  font-size: .9rem;
+  font-weight: 600;
+}
+.vol-count { flex: 0 0 auto; font-size: .66rem; font-weight: 400; color: var(--ink-soft); }
+.chev { flex: 0 0 auto; font-size: .7rem; color: var(--ink-soft); transition: transform .2s ease; }
+.vol.collapsed .chev { transform: rotate(-90deg); }
+.vol.collapsed .vol-chapters { display: none; }
+.vol.current > .vol-head { color: var(--accent); background: var(--hover); }
+.vol-chapters { list-style: none; margin: 0; padding: 0; }
+
+.chapter-list li[data-index] > button {
   display: flex;
   align-items: baseline;
   gap: 12px;
@@ -487,12 +598,13 @@ body {
   background: none;
   color: var(--ink);
   font-family: var(--sans);
-  font-size: .85rem;
+  font-size: .84rem;
   text-align: left;
   cursor: pointer;
 }
-.chapter-list button:hover { background: var(--hover); }
-.chapter-list li.current button {
+.chapter-list .vol-chapters button { padding-left: 32px; }
+.chapter-list li[data-index] > button:hover { background: var(--hover); }
+.chapter-list li[data-index].current > button {
   background: var(--hover);
   color: var(--accent);
   font-weight: 600;
@@ -504,8 +616,8 @@ body {
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
 }
-.chapter-list li.current .num { color: var(--accent); }
-.chapter-list .t { flex: 1 1 auto; }
+.chapter-list li[data-index].current .num { color: var(--accent); }
+.chapter-list .t { flex: 1 1 auto; min-width: 0; }
 
 .overlay {
   position: fixed;
@@ -567,5 +679,6 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pages, .drawer, .progress-fill { transition: none !important; }
+  .pages, .drawer, .progress-fill, .chev { transition: none !important; }
+  .flip-sheet { display: none !important; }
 }
