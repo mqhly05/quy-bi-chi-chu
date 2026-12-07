@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#241d15">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Quỷ bí">
+  <title>Quỷ bí chi chủ – Đọc truyện</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <button id="menu-btn" class="icon-btn" aria-label="Mở mục lục" title="Mục lục (M)">☰</button>
+      <div class="titles">
+        <span class="book-title">Quỷ bí chi chủ</span>
+        <span id="chapter-title" class="chapter-title">Bìa &amp; Giới thiệu</span>
+      </div>
+      <div class="tools">
+        <button id="font-dec" class="icon-btn font-btn" aria-label="Giảm cỡ chữ" title="Giảm cỡ chữ (−)">A−</button>
+        <button id="font-inc" class="icon-btn font-btn" aria-label="Tăng cỡ chữ" title="Tăng cỡ chữ (+)">A+</button>
+        <button id="theme-btn" class="icon-btn" aria-label="Đổi giao diện" title="Sáng / Tối">☾</button>
+      </div>
+    </header>
+
+    <main class="stage">
+      <div id="viewport" class="viewport">
+        <div class="page-clip">
+          <div id="pages" class="pages"></div>
+        </div>
+        <div class="click-hint left" aria-hidden="true">‹</div>
+        <div class="click-hint right" aria-hidden="true">›</div>
+      </div>
+    </main>
+
+    <footer class="bottombar">
+      <button id="prev-btn" class="nav-btn" aria-label="Trang trước" title="Trang trước (←)">‹</button>
+      <div class="progress-wrap">
+        <div class="progress"><div id="progress-fill" class="progress-fill"></div></div>
+        <div class="status">
+          <span id="page-status">Trang 1/1</span>
+          <span id="chapter-status">Giới thiệu</span>
+          <span id="percent">0%</span>
+        </div>
+      </div>
+      <button id="next-btn" class="nav-btn" aria-label="Trang sau" title="Trang sau (→)">›</button>
+    </footer>
+  </div>
+
+  <aside id="drawer" class="drawer" aria-hidden="true" aria-label="Mục lục">
+    <div class="drawer-head">
+      <h2>Mục lục</h2>
+      <button id="close-drawer" class="icon-btn" aria-label="Đóng mục lục">✕</button>
+    </div>
+    <div class="search-wrap">
+      <input id="search" type="search" placeholder="Tìm chương…" autocomplete="off" spellcheck="false">
+    </div>
+    <ol id="chapter-list" class="chapter-list"></ol>
+  </aside>
+  <div id="overlay" class="overlay" hidden></div>
+
+  <div id="file-warning" class="file-warning" hidden>
+    Trang cần được mở qua máy chủ web nhỏ. Trong thư mục này, chạy
+    <code>python3 -m http.server 8000</code> rồi mở <code>http://localhost:8000</code>.
+  </div>
+
+  <script src="js/app.js"></script>
+  <script>
+    // Đăng ký service worker để đọc offline sau lần mở đầu tiên
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('sw.js').catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
