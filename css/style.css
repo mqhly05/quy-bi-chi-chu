@@ -301,7 +301,16 @@ body {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(to right, rgba(0, 0, 0, .22), transparent 42%);
+  opacity: var(--shade, .25);
+  background: linear-gradient(to right, rgba(0, 0, 0, .35), transparent 55%);
+}
+.flip-shadow {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(130% 110% at 0% 50%, rgba(0, 0, 0, .5), transparent 68%);
 }
 .flip-face.back {
   transform: rotateY(180deg);

@@ -15,6 +15,7 @@
     flipSheet: $('#flip-sheet'),
     flipFront: $('#flip-front'),
     flipBack: $('#flip-back'),
+    flipShadow: $('#flip-shadow'),
     chapterTitle: $('#chapter-title'),
     pageStatus: $('#page-status'),
     chapterStatus: $('#chapter-status'),
@@ -234,7 +235,8 @@
     if (opts.instant) {
       els.pages.classList.add('no-anim');
       applyTransform();
-      requestAnimationFrame(() => els.pages.classList.remove('no-anim'));
+      void els.pages.offsetWidth; // chốt vị trí mới trước khi bật lại transition
+      els.pages.classList.remove('no-anim');
     } else {
       applyTransform();
     }
@@ -365,17 +367,43 @@
     return wrap;
   }
 
-  function angleFor(progress) {
-    // next: 0° → -180° | prev: -180° → 0°
-    return flip && flip.dir === 'prev'
-      ? -180 + 180 * progress
-      : -180 * progress;
+  // Góc lật theo tiến trình 0..1, vuốt mượt hai đầu như tờ giấy thật
+  const easePaper = (p) => p * p * (3 - 2 * p);
+
+  function updateFlipVisual() {
+    if (!flip) return;
+    const p = clamp(flip.progress, 0, 1);
+    const angle = flip.dir === 'prev' ? -180 + 180 * easePaper(p) : -180 * easePaper(p);
+    const lift = Math.sin(Math.PI * p); // cao nhất khi tờ giấy dựng đứng
+    els.flipSheet.style.transform = `rotateY(${angle}deg)`;
+    els.flipSheet.style.setProperty('--shade', (0.16 + 0.55 * lift).toFixed(3));
+    if (els.flipShadow) els.flipShadow.style.opacity = (0.45 * lift).toFixed(3);
+  }
+
+  function tickFlip() {
+    if (!flip) return;
+    const diff = flip.target - flip.progress;
+    // đang kéo thì bám tay, thả ra thì trôi chậm dần
+    flip.progress += diff * (flip.dragging ? 0.4 : 0.16);
+    if (Math.abs(diff) < 0.0015) flip.progress = flip.target;
+    updateFlipVisual();
+    if (flip.progress !== flip.target) {
+      flip.raf = requestAnimationFrame(tickFlip);
+    } else {
+      flip.raf = 0;
+      if (!flip.dragging) finishFlip();
+    }
+  }
+
+  function ensureFlipLoop() {
+    if (!flip || flip.raf) return;
+    flip.raf = requestAnimationFrame(tickFlip);
   }
 
   function updateFlip(progress) {
     if (!flip) return;
-    flip.progress = clamp(progress, 0, 1);
-    els.flipSheet.style.transform = `rotateY(${angleFor(flip.progress)}deg)`;
+    flip.target = clamp(progress, 0, 1);
+    ensureFlipLoop();
   }
 
   function startFlip(dir) {
@@ -384,7 +412,7 @@
 
     const from = state.page;
     const to = from + (dir === 'next' ? 1 : -1);
-    flip = { dir, from, to, progress: 0 };
+    flip = { dir, from, to, progress: 0, target: 0, dragging: true, commit: false, raf: 0 };
 
     els.pages.classList.add('no-anim');
     if (dir === 'next') {
@@ -394,34 +422,36 @@
 
     els.flipFront.replaceChildren(clonePage(dir === 'next' ? from : to));
     els.flipBack.replaceChildren(clonePage(dir === 'next' ? to : from));
-    els.flipSheet.style.transition = 'none';
     els.flipSheet.className = 'flip-sheet running';
-    updateFlip(0);
+    updateFlipVisual();
     return true;
   }
 
   function endFlip(commit) {
     if (!flip) return;
-    const f = flip;
-    els.flipSheet.style.transition = 'transform .5s cubic-bezier(.22, .61, .36, 1)';
-    requestAnimationFrame(() => updateFlip(commit ? 1 : 0));
+    flip.dragging = false;
+    flip.commit = commit;
+    flip.target = commit ? 1 : 0;
+    ensureFlipLoop();
+  }
 
-    const finish = () => {
-      if (flip !== f) return;
-      flip = null;
-      if (commit) {
-        setPage(f.to, { instant: true });
-      } else {
-        els.pages.classList.remove('no-anim');
-        applyTransform();
-      }
-      els.flipSheet.style.transition = '';
-      els.flipSheet.className = 'flip-sheet';
-      els.flipSheet.style.transform = '';
-      els.flipFront.replaceChildren();
-      els.flipBack.replaceChildren();
-    };
-    setTimeout(finish, 540);
+  function finishFlip() {
+    const f = flip;
+    flip = null;
+    if (f.commit) {
+      setPage(f.to, { instant: true });
+    } else {
+      els.pages.classList.add('no-anim');
+      applyTransform();
+      void els.pages.offsetWidth; // chốt vị trí cũ trước khi bật lại transition
+      els.pages.classList.remove('no-anim');
+    }
+    els.flipSheet.className = 'flip-sheet';
+    els.flipSheet.style.transform = '';
+    els.flipSheet.style.removeProperty('--shade');
+    if (els.flipShadow) els.flipShadow.style.opacity = '0';
+    els.flipFront.replaceChildren();
+    els.flipBack.replaceChildren();
   }
 
   function flipTo(target, dir) {
@@ -604,7 +634,8 @@
         suppressClickUntil = Date.now() + 800;
       }
       if (e.cancelable) e.preventDefault();
-      updateFlip(Math.abs(dx) / Math.max(1, state.width));
+      const p = touch.dir === 'next' ? -dx : dx;
+      updateFlip(p / Math.max(1, state.width));
     }, { passive: false });
 
     function endTouch(e, cancelled) {
