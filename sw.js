@@ -1,7 +1,7 @@
 /* Service worker cho Quỷ bí chi chủ – đọc offline.
    Tự sinh bởi build-sw.py; đừng sửa tay. */
-const VERSION = 'c81e4108';
-const CACHE = 'qbcq-c81e4108';
+const VERSION = 'f2c184d1';
+const CACHE = 'qbcq-f2c184d1';
 
 // Toàn bộ file của trang (HTML, CSS, JS, font, ảnh, các chương truyện...)
 const PRECACHE = [
@@ -1462,7 +1462,7 @@ self.addEventListener('fetch', (event) => {
   if (req.mode === 'navigate') {
     event.respondWith((async () => {
       try {
-        const fresh = await fetch(req);
+        const fresh = await fetch(req, { cache: 'no-store' });
         const cache = await caches.open(CACHE);
         cache.put(req, fresh.clone());
         return fresh;

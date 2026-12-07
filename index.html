@@ -78,8 +78,19 @@
   <script>
     // Đăng ký service worker để đọc offline sau lần mở đầu tiên
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('sw.js').catch(() => {});
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        // Chỉ tự tải lại khi đã có bản cũ đang chạy (tức là vừa cập nhật bản mới)
+        if (!hadController || reloaded) return;
+        reloaded = true;
+        location.reload();
+      });
+      window.addEventListener('load', async () => {
+        try {
+          const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+          reg.update();
+        } catch { /* không offline được cũng không sao */ }
       });
     }
   </script>

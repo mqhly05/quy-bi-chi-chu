@@ -76,7 +76,7 @@ self.addEventListener('fetch', (event) => {{
   if (req.mode === 'navigate') {{
     event.respondWith((async () => {{
       try {{
-        const fresh = await fetch(req);
+        const fresh = await fetch(req, {{ cache: 'no-store' }});
         const cache = await caches.open(CACHE);
         cache.put(req, fresh.clone());
         return fresh;
