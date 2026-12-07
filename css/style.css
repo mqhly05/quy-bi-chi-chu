@@ -287,6 +287,23 @@ body {
     var(--page-img);
   background-size: cover;
   background-position: center;
+  /* mép tự do (bên phải) cong dần như tờ giấy bị miết khi lật */
+  border-radius: 0 calc(var(--curl, 0) * 52%) calc(var(--curl, 0) * 52%) 0 /
+                 0 calc(var(--curl, 0) * 88%) calc(var(--curl, 0) * 88%) 0;
+  box-shadow:
+    inset -16px 0 28px -12px rgba(255, 248, 230, .4),
+    inset 0 0 70px rgba(60, 35, 5, .22);
+}
+.flip-face::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(to left,
+    rgba(50, 30, 5, .5),
+    rgba(50, 30, 5, .14) 12%,
+    transparent 30%);
+  opacity: calc(var(--curl, 0) * .9);
 }
 .flip-content {
   position: absolute;

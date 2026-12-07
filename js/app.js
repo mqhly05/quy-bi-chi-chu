@@ -376,6 +376,7 @@
     const angle = flip.dir === 'prev' ? -180 + 180 * easePaper(p) : -180 * easePaper(p);
     const lift = Math.sin(Math.PI * p); // cao nhất khi tờ giấy dựng đứng
     els.flipSheet.style.transform = `rotateY(${angle}deg)`;
+    els.flipSheet.style.setProperty('--curl', Math.pow(lift, 0.85).toFixed(3));
     els.flipSheet.style.setProperty('--shade', (0.16 + 0.55 * lift).toFixed(3));
     if (els.flipShadow) els.flipShadow.style.opacity = (0.45 * lift).toFixed(3);
   }
@@ -449,6 +450,7 @@
     els.flipSheet.className = 'flip-sheet';
     els.flipSheet.style.transform = '';
     els.flipSheet.style.removeProperty('--shade');
+    els.flipSheet.style.removeProperty('--curl');
     if (els.flipShadow) els.flipShadow.style.opacity = '0';
     els.flipFront.replaceChildren();
     els.flipBack.replaceChildren();
