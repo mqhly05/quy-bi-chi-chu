@@ -13,6 +13,8 @@
     viewport: $('#viewport'),
     pages: $('#pages'),
     flipSheet: $('#flip-sheet'),
+    flipFront: $('#flip-front'),
+    flipBack: $('#flip-back'),
     chapterTitle: $('#chapter-title'),
     pageStatus: $('#page-status'),
     chapterStatus: $('#chapter-status'),
@@ -43,12 +45,12 @@
     theme: 'light',
     token: 0,
     loading: false,
-    flipping: false,
   };
 
   let saveTimer = null;
   let resizeTimer = null;
   let suppressClickUntil = 0;
+  let flip = null;
 
   /* ---------------- lưu trữ ---------------- */
 
@@ -338,53 +340,108 @@
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   }
 
-  /* ---------------- điều hướng ---------------- */
+  /* ---------------- điều hướng & lật trang ---------------- */
 
   const reduceMotion = () =>
     Boolean(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
 
+  const canFlip = (dir) =>
+    dir === 'next' ? state.page < state.pages - 1 : state.page > 0;
+
+  // Nhân bản nội dung của một trang cụ thể để đưa lên tờ giấy đang lật
+  function clonePage(pageIndex) {
+    const wrap = document.createElement('div');
+    wrap.className = 'flip-content';
+    const clone = els.pages.cloneNode(true);
+    clone.removeAttribute('id');
+    clone.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'));
+    clone.classList.remove('fading', 'no-anim');
+    clone.style.columnWidth = state.width + 'px';
+    clone.style.columnGap = GAP + 'px';
+    clone.style.transform = `translateX(${-pageIndex * (state.width + GAP)}px)`;
+    clone.style.transition = 'none';
+    clone.style.pointerEvents = 'none';
+    wrap.appendChild(clone);
+    return wrap;
+  }
+
+  function angleFor(progress) {
+    // next: 0° → -180° | prev: -180° → 0°
+    return flip && flip.dir === 'prev'
+      ? -180 + 180 * progress
+      : -180 * progress;
+  }
+
+  function updateFlip(progress) {
+    if (!flip) return;
+    flip.progress = clamp(progress, 0, 1);
+    els.flipSheet.style.transform = `rotateY(${angleFor(flip.progress)}deg)`;
+  }
+
+  function startFlip(dir) {
+    if (flip || state.loading || !canFlip(dir)) return false;
+    if (!els.flipSheet || reduceMotion()) return false;
+
+    const from = state.page;
+    const to = from + (dir === 'next' ? 1 : -1);
+    flip = { dir, from, to, progress: 0 };
+
+    els.pages.classList.add('no-anim');
+    if (dir === 'next') {
+      // trang kế tiếp lộ dần ra bên dưới tờ giấy đang lật
+      els.pages.style.transform = `translateX(${-to * (state.width + GAP)}px)`;
+    }
+
+    els.flipFront.replaceChildren(clonePage(dir === 'next' ? from : to));
+    els.flipBack.replaceChildren(clonePage(dir === 'next' ? to : from));
+    els.flipSheet.style.transition = 'none';
+    els.flipSheet.className = 'flip-sheet running';
+    updateFlip(0);
+    return true;
+  }
+
+  function endFlip(commit) {
+    if (!flip) return;
+    const f = flip;
+    els.flipSheet.style.transition = 'transform .5s cubic-bezier(.22, .61, .36, 1)';
+    requestAnimationFrame(() => updateFlip(commit ? 1 : 0));
+
+    const finish = () => {
+      if (flip !== f) return;
+      flip = null;
+      if (commit) {
+        setPage(f.to, { instant: true });
+      } else {
+        els.pages.classList.remove('no-anim');
+        applyTransform();
+      }
+      els.flipSheet.style.transition = '';
+      els.flipSheet.className = 'flip-sheet';
+      els.flipSheet.style.transform = '';
+      els.flipFront.replaceChildren();
+      els.flipBack.replaceChildren();
+    };
+    setTimeout(finish, 540);
+  }
+
   function flipTo(target, dir) {
     target = clamp(target, 0, state.pages - 1);
     if (target === state.page) return;
-    if (!els.flipSheet || reduceMotion()) {
+    if (reduceMotion() || !els.flipSheet) {
       setPage(target);
       return;
     }
-
-    state.flipping = true;
-    const sheet = els.flipSheet;
-    sheet.className = 'flip-sheet running ' + (dir === 'next' ? 'flip-next' : 'flip-prev');
-    void sheet.offsetWidth; // buộc trình duyệt chạy lại animation
-
-    let swapped = false;
-    let finished = false;
-    const swap = () => {
-      if (swapped) return;
-      swapped = true;
-      setPage(target, { instant: true });
-    };
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      swap();
-      sheet.className = 'flip-sheet';
-      state.flipping = false;
-    };
-
-    // đổi nội dung lúc trang đang dựng đứng (giữa animation)
-    setTimeout(swap, 300);
-    setTimeout(finish, 900);
-    sheet.addEventListener('animationend', finish, { once: true });
+    if (startFlip(dir)) endFlip(true);
   }
 
   function goNext() {
-    if (state.loading || state.flipping) return;
+    if (state.loading || flip) return;
     if (state.page < state.pages - 1) flipTo(state.page + 1, 'next');
     else if (state.chapter < state.chapters.length - 1) loadChapter(state.chapter + 1, 0);
   }
 
   function goPrev() {
-    if (state.loading || state.flipping) return;
+    if (state.loading || flip) return;
     if (state.page > 0) flipTo(state.page - 1, 'prev');
     else if (state.chapter > 0) loadChapter(state.chapter - 1, 'last');
   }
@@ -524,22 +581,54 @@
       }
     });
 
-    let touchStart = null;
+    let touch = null;
+
     els.viewport.addEventListener('touchstart', (e) => {
-      if (e.touches.length !== 1) return;
-      touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      if (e.touches.length !== 1 || state.loading || flip) return;
+      touch = { x: e.touches[0].clientX, y: e.touches[0].clientY, dragging: false, blocked: false };
     }, { passive: true });
-    els.viewport.addEventListener('touchend', (e) => {
-      if (!touchStart) return;
+
+    els.viewport.addEventListener('touchmove', (e) => {
+      if (!touch || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - touch.x;
+      const dy = t.clientY - touch.y;
+
+      if (!touch.dragging) {
+        if (touch.blocked) return;
+        if (Math.abs(dx) < 12 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+        const dir = dx < 0 ? 'next' : 'prev';
+        if (!canFlip(dir) || !startFlip(dir)) { touch.blocked = true; return; }
+        touch.dragging = true;
+        touch.dir = dir;
+        suppressClickUntil = Date.now() + 800;
+      }
+      if (e.cancelable) e.preventDefault();
+      updateFlip(Math.abs(dx) / Math.max(1, state.width));
+    }, { passive: false });
+
+    function endTouch(e, cancelled) {
+      if (!touch) return;
       const t = e.changedTouches[0];
-      const dx = t.clientX - touchStart.x;
-      const dy = t.clientY - touchStart.y;
-      touchStart = null;
-      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
+      const dx = t.clientX - touch.x;
+      const dy = t.clientY - touch.y;
+      const wasDragging = touch.dragging;
+      const wasBlocked = touch.blocked;
+      touch = null;
+
+      if (wasDragging) {
+        suppressClickUntil = Date.now() + 800;
+        const commit = !cancelled && flip
+          && (flip.progress > 0.28 || Math.abs(dx) > state.width * 0.3);
+        endFlip(commit);
+      } else if (!cancelled && !wasBlocked && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
         suppressClickUntil = Date.now() + 500;
         if (dx < 0) goNext(); else goPrev();
       }
-    }, { passive: true });
+    }
+
+    els.viewport.addEventListener('touchend', (e) => endTouch(e, false), { passive: true });
+    els.viewport.addEventListener('touchcancel', (e) => endTouch(e, true), { passive: true });
 
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', onResize);
