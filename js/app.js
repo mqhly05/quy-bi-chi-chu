@@ -322,6 +322,7 @@
       els.pages.classList.remove('fading', 'no-anim');
     });
     state.loading = false;
+    schedulePrebuildSoon();
     if (opts.focus !== false) els.viewport.focus?.({ preventScroll: true });
   }
 
@@ -381,37 +382,99 @@
     return slice;
   }
 
-  function buildStrips() {
+  function makeStripBuilder(dir, from, to) {
     const n = stripCount();
     const sw = state.width / n;
+    const frontPage = dir === 'next' ? from : to;
+    const backPage = dir === 'next' ? to : from;
     const strips = [];
-    const frag = document.createDocumentFragment();
 
-    for (let i = 0; i < n; i++) {
-      const strip = document.createElement('div');
-      strip.className = 'flip-strip';
-      // chồng mép 1px để không hở khe giữa hai dải
-      strip.style.width = (sw + 1).toFixed(2) + 'px';
+    return {
+      n, sw, strips,
+      get done() { return strips.length >= n; },
+      // dựng thêm một dải, gắn ngay vào tờ giấy để trình duyệt bố cục luôn
+      step() {
+        const i = strips.length;
+        if (i >= n) return;
+        const strip = document.createElement('div');
+        strip.className = 'flip-strip';
+        // chồng mép 1px để không hở khe giữa hai dải
+        strip.style.width = (sw + 1).toFixed(2) + 'px';
 
-      const front = document.createElement('div');
-      front.className = 'flip-face front';
-      const glossFront = document.createElement('div');
-      glossFront.className = 'flip-gloss';
-      front.append(buildSlice(flip.front, -i * sw, false), glossFront);
+        const front = document.createElement('div');
+        front.className = 'flip-face front';
+        const glossFront = document.createElement('div');
+        glossFront.className = 'flip-gloss';
+        front.append(buildSlice(frontPage, -i * sw, false), glossFront);
 
-      const back = document.createElement('div');
-      back.className = 'flip-face back';
-      const glossBack = document.createElement('div');
-      glossBack.className = 'flip-gloss';
-      back.append(buildSlice(flip.back, state.width - i * sw, true), glossBack);
+        const back = document.createElement('div');
+        back.className = 'flip-face back';
+        const glossBack = document.createElement('div');
+        glossBack.className = 'flip-gloss';
+        back.append(buildSlice(backPage, state.width - i * sw, true), glossBack);
 
-      strip.append(front, back);
-      frag.appendChild(strip);
-      strips.push({ el: strip, gloss: [glossFront, glossBack], g: '' });
+        strip.append(front, back);
+        els.flipSheet.appendChild(strip);
+        strips.push({ el: strip, gloss: [glossFront, glossBack], g: '' });
+      },
+      finish() {
+        while (!this.done) this.step();
+        return this;
+      },
+    };
+  }
+
+  /* ---- dựng sẵn tờ giấy lúc rảnh để lật là chạy ngay ---- */
+
+  const flipKey = (dir) =>
+    [state.chapter, state.page, dir, state.pages, Math.round(state.width), state.fontSize].join(':');
+
+  let prebuilt = null;       // { key, builder } của lần lật kế tiếp
+  let prebuildId = 0;
+  let prebuildIsIdle = false;
+  let prebuildTimer = 0;
+
+  function cancelPrebuild() {
+    if (!prebuildId) return;
+    if (prebuildIsIdle && 'cancelIdleCallback' in window) cancelIdleCallback(prebuildId);
+    else clearTimeout(prebuildId);
+    prebuildId = 0;
+  }
+
+  // Dựng từng đợt nhỏ trong lúc rảnh, không chặn thao tác của người đọc
+  function pumpPrebuild(key, builder) {
+    const run = (deadline) => {
+      prebuildId = 0;
+      if (!prebuilt || prebuilt.key !== key) return;
+      let budget = 3;
+      while (!builder.done && budget-- > 0 && (!deadline || deadline.timeRemaining() > 3)) {
+        builder.step();
+      }
+      if (!builder.done) pumpPrebuild(key, builder);
+    };
+    if ('requestIdleCallback' in window) {
+      prebuildIsIdle = true;
+      prebuildId = requestIdleCallback(run, { timeout: 1500 });
+    } else {
+      prebuildIsIdle = false;
+      prebuildId = setTimeout(run, 120);
     }
+  }
 
-    els.flipSheet.replaceChildren(frag);
-    return { strips, sw, n };
+  function schedulePrebuild() {
+    if (!els.flipSheet || flip || state.loading || reduceMotion()) return;
+    if (!canFlip('next')) return;
+    const key = flipKey('next');
+    if (prebuilt && prebuilt.key === key) return; // đã dựng sẵn (hoặc đang dựng)
+    cancelPrebuild();
+    els.flipSheet.replaceChildren();
+    prebuilt = { key, builder: makeStripBuilder('next', state.page, state.page + 1) };
+    pumpPrebuild(key, prebuilt.builder);
+  }
+
+  function schedulePrebuildSoon() {
+    clearTimeout(prebuildTimer);
+    prebuildTimer = setTimeout(schedulePrebuild, 500);
   }
 
   // Góc lật theo tiến trình 0..1, vuốt mượt hai đầu như tờ giấy thật
@@ -516,14 +579,36 @@
       els.pages.style.transform = `translateX(${-to * (state.width + GAP)}px)`;
     }
 
-    Object.assign(flip, buildStrips());
+    // Dùng tờ giấy đã dựng sẵn nếu đúng trang, không thì dựng ngay
+    const key = flipKey(dir);
+    const ready = Boolean(
+      prebuilt && prebuilt.key === key
+      && prebuilt.builder.strips.every((s) => s.el.isConnected),
+    );
+    let builder;
+    if (ready) {
+      builder = prebuilt.builder;
+    } else {
+      els.flipSheet.replaceChildren();
+      builder = makeStripBuilder(dir, from, to);
+    }
+    prebuilt = null;
+    cancelPrebuild();
+    builder.finish();
+    flip.strips = builder.strips;
+    flip.sw = builder.sw;
+    flip.n = builder.n;
+
     els.flipSheet.className = 'flip-sheet running';
     const t0 = performance.now();
     updateFlipVisual();
     void els.flipSheet.offsetWidth; // ép trình duyệt bố cục ngay để đo chi phí
     const cost = performance.now() - t0;
-    if (cost > 40) stripCap = Math.max(16, stripCap - 4);
-    else if (cost < 12) stripCap = Math.min(32, stripCap + 1);
+    // chỉ chỉnh số dải khi phải dựng từ đầu; dùng bản dựng sẵn thì chi phí vô nghĩa
+    if (!ready) {
+      if (cost > 40) stripCap = Math.max(16, stripCap - 4);
+      else if (cost < 12) stripCap = Math.min(32, stripCap + 1);
+    }
     return true;
   }
 
@@ -549,6 +634,7 @@
     els.flipSheet.className = 'flip-sheet';
     els.flipSheet.replaceChildren();
     if (els.flipShadow) els.flipShadow.style.opacity = '0';
+    schedulePrebuildSoon();
   }
 
   function flipTo(target, dir) {
@@ -633,6 +719,7 @@
     const ratio = state.pages > 1 ? state.page / (state.pages - 1) : 0;
     layout();
     setPage(Math.round(ratio * (state.pages - 1)));
+    schedulePrebuildSoon();
   }
 
   function onResize() {

@@ -267,11 +267,12 @@ body {
   position: absolute;
   inset: 0;
   z-index: 5;
-  display: none;
+  /* luôn nằm trong cây bố cục để dựng sẵn tờ giấy lúc rảnh; chỉ ẩn khi không lật */
+  visibility: hidden;
   transform-style: preserve-3d;
   pointer-events: none;
 }
-.flip-sheet.running { display: block; }
+.flip-sheet.running { visibility: visible; }
 
 /* Mỗi dải dọc là một mảnh của tờ giấy; các dải nối tiếp nhau thành cung */
 .flip-strip {
