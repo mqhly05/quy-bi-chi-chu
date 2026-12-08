@@ -353,9 +353,9 @@
   const FLIP_BEND = 0.92; // độ cong giữa tờ giấy khi lật (0 = phẳng)
   // Nhiều dải hơn thì mặt cong mượt hơn, không lộ từng mảnh.
   // stripCap tự hạ xuống nếu máy xử lý không kịp (mỗi dải là một bản sao nội dung).
-  let stripCap = 22;
+  let stripCap = 32;
   const stripCount = () =>
-    Math.min(clamp(Math.round(state.width / 38), 12, 22), stripCap);
+    Math.min(clamp(Math.round(state.width / 26), 16, 32), stripCap);
 
   // Nhân bản một trang rồi cắt ra một lát nội dung cho dải thứ i
   function buildSlice(pageIndex, offsetX, mirror) {
@@ -522,8 +522,8 @@
     updateFlipVisual();
     void els.flipSheet.offsetWidth; // ép trình duyệt bố cục ngay để đo chi phí
     const cost = performance.now() - t0;
-    if (cost > 40) stripCap = Math.max(12, stripCap - 3);
-    else if (cost < 12) stripCap = Math.min(22, stripCap + 1);
+    if (cost > 40) stripCap = Math.max(16, stripCap - 4);
+    else if (cost < 12) stripCap = Math.min(32, stripCap + 1);
     return true;
   }
 
