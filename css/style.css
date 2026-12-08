@@ -291,6 +291,7 @@ body {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   background-color: #e8dcc0;
+  contain: paint;
 }
 .flip-face.back { transform: rotateY(180deg); }
 
@@ -316,14 +317,11 @@ body {
 }
 
 /* Bóng đổ theo độ nghiêng của dải, gợi mặt giấy cong thành trụ.
-   Gradient nối từ mép trái sang mép phải nên các dải liền nhau không lộ. */
+   Gradient do JS ghi trực tiếp lên phần tử này để đổi mỗi khung hình thật rẻ. */
 .flip-gloss {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(to right,
-    rgba(38, 22, 2, var(--a0, 0)),
-    rgba(38, 22, 2, var(--a1, 0)));
 }
 
 .flip-shadow {
@@ -332,6 +330,7 @@ body {
   z-index: 4;
   pointer-events: none;
   opacity: 0;
+  will-change: opacity;
   background: radial-gradient(130% 110% at 0% 50%, rgba(0, 0, 0, .5), transparent 68%);
 }
 

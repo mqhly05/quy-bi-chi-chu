@@ -353,9 +353,9 @@
   const FLIP_BEND = 0.92; // độ cong giữa tờ giấy khi lật (0 = phẳng)
   // Nhiều dải hơn thì mặt cong mượt hơn, không lộ từng mảnh.
   // stripCap tự hạ xuống nếu máy xử lý không kịp (mỗi dải là một bản sao nội dung).
-  let stripCap = 18;
+  let stripCap = 22;
   const stripCount = () =>
-    Math.min(clamp(Math.round(state.width / 48), 10, 18), stripCap);
+    Math.min(clamp(Math.round(state.width / 38), 12, 22), stripCap);
 
   // Nhân bản một trang rồi cắt ra một lát nội dung cho dải thứ i
   function buildSlice(pageIndex, offsetX, mirror) {
@@ -374,6 +374,9 @@
     clone.style.transform = `translateX(${-pageIndex * (state.width + GAP)}px)`;
     clone.style.transition = 'none';
     clone.style.pointerEvents = 'none';
+    // .pages có will-change: transform; bỏ đi ở bản sao để không tạo hàng chục
+    // lớp đồ họa khổng lồ, tránh giật khi lật
+    clone.style.willChange = 'auto';
     slice.appendChild(clone);
     return slice;
   }
@@ -392,21 +395,19 @@
 
       const front = document.createElement('div');
       front.className = 'flip-face front';
-      front.append(
-        buildSlice(flip.front, -i * sw, false),
-        Object.assign(document.createElement('div'), { className: 'flip-gloss' }),
-      );
+      const glossFront = document.createElement('div');
+      glossFront.className = 'flip-gloss';
+      front.append(buildSlice(flip.front, -i * sw, false), glossFront);
 
       const back = document.createElement('div');
       back.className = 'flip-face back';
-      back.append(
-        buildSlice(flip.back, state.width - i * sw, true),
-        Object.assign(document.createElement('div'), { className: 'flip-gloss' }),
-      );
+      const glossBack = document.createElement('div');
+      glossBack.className = 'flip-gloss';
+      back.append(buildSlice(flip.back, state.width - i * sw, true), glossBack);
 
       strip.append(front, back);
       frag.appendChild(strip);
-      strips.push(strip);
+      strips.push({ el: strip, gloss: [glossFront, glossBack], g: '' });
     }
 
     els.flipSheet.replaceChildren(frag);
@@ -445,10 +446,18 @@
       const s = Math.sin(rad);
 
       const strip = strips[i];
-      strip.style.transform =
+      strip.el.style.transform =
         `translate3d(${x.toFixed(2)}px, 0, ${z.toFixed(2)}px) rotateY(${angle.toFixed(2)}deg)`;
-      strip.style.setProperty('--a0', shadeAt(i / n).toFixed(3));
-      strip.style.setProperty('--a1', shadeAt((i + 1) / n).toFixed(3));
+      // Bóng đổ ghi thẳng lên lớp phủ (phần tử lá) thay vì biến CSS trên cả dải:
+      // tránh trình duyệt phải tính lại style cho toàn bộ nội dung bên trong
+      const a0 = shadeAt(i / n).toFixed(3);
+      const a1 = shadeAt((i + 1) / n).toFixed(3);
+      const grad = `linear-gradient(to right, rgba(38, 22, 2, ${a0}), rgba(38, 22, 2, ${a1}))`;
+      if (strip.g !== grad) {
+        strip.g = grad;
+        strip.gloss[0].style.background = grad;
+        strip.gloss[1].style.background = grad;
+      }
 
       // Nối tiếp dải sau vào đúng đầu dải trước
       x += sw * c;
@@ -482,6 +491,8 @@
   function updateFlip(progress) {
     if (!flip) return;
     flip.target = clamp(progress, 0, 1);
+    // đang kéo thì tờ giấy bám tay tuyệt đối, không đuổi theo sau gây trễ
+    if (flip.dragging) flip.progress = flip.target;
     ensureFlipLoop();
   }
 
@@ -511,8 +522,8 @@
     updateFlipVisual();
     void els.flipSheet.offsetWidth; // ép trình duyệt bố cục ngay để đo chi phí
     const cost = performance.now() - t0;
-    if (cost > 40) stripCap = Math.max(10, stripCap - 2);
-    else if (cost < 14) stripCap = Math.min(18, stripCap + 1);
+    if (cost > 40) stripCap = Math.max(12, stripCap - 3);
+    else if (cost < 12) stripCap = Math.min(22, stripCap + 1);
     return true;
   }
 
