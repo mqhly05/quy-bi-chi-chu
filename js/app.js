@@ -13,8 +13,6 @@
     viewport: $('#viewport'),
     pages: $('#pages'),
     flipSheet: $('#flip-sheet'),
-    flipFront: $('#flip-front'),
-    flipBack: $('#flip-back'),
     flipShadow: $('#flip-shadow'),
     chapterTitle: $('#chapter-title'),
     pageStatus: $('#page-status'),
@@ -350,10 +348,23 @@
   const canFlip = (dir) =>
     dir === 'next' ? state.page < state.pages - 1 : state.page > 0;
 
-  // Nhân bản nội dung của một trang cụ thể để đưa lên tờ giấy đang lật
-  function clonePage(pageIndex) {
-    const wrap = document.createElement('div');
-    wrap.className = 'flip-content';
+  // Tờ giấy đang lật được dựng từ nhiều dải dọc: mỗi dải xoay một góc
+  // khác nhau nên cả mặt giấy cong thành cung thay vì chỉ mép cong.
+  const FLIP_BEND = 0.92; // độ cong giữa tờ giấy khi lật (0 = phẳng)
+  // Nhiều dải hơn thì mặt cong mượt hơn, không lộ từng mảnh.
+  // stripCap tự hạ xuống nếu máy xử lý không kịp (mỗi dải là một bản sao nội dung).
+  let stripCap = 18;
+  const stripCount = () =>
+    Math.min(clamp(Math.round(state.width / 48), 10, 18), stripCap);
+
+  // Nhân bản một trang rồi cắt ra một lát nội dung cho dải thứ i
+  function buildSlice(pageIndex, offsetX, mirror) {
+    const slice = document.createElement('div');
+    slice.className = 'flip-slice';
+    slice.style.width = state.width + 'px';
+    slice.style.transform =
+      `translateX(${offsetX.toFixed(2)}px)${mirror ? ' scaleX(-1)' : ''}`;
+
     const clone = els.pages.cloneNode(true);
     clone.removeAttribute('id');
     clone.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'));
@@ -363,8 +374,43 @@
     clone.style.transform = `translateX(${-pageIndex * (state.width + GAP)}px)`;
     clone.style.transition = 'none';
     clone.style.pointerEvents = 'none';
-    wrap.appendChild(clone);
-    return wrap;
+    slice.appendChild(clone);
+    return slice;
+  }
+
+  function buildStrips() {
+    const n = stripCount();
+    const sw = state.width / n;
+    const strips = [];
+    const frag = document.createDocumentFragment();
+
+    for (let i = 0; i < n; i++) {
+      const strip = document.createElement('div');
+      strip.className = 'flip-strip';
+      // chồng mép 1px để không hở khe giữa hai dải
+      strip.style.width = (sw + 1).toFixed(2) + 'px';
+
+      const front = document.createElement('div');
+      front.className = 'flip-face front';
+      front.append(
+        buildSlice(flip.front, -i * sw, false),
+        Object.assign(document.createElement('div'), { className: 'flip-gloss' }),
+      );
+
+      const back = document.createElement('div');
+      back.className = 'flip-face back';
+      back.append(
+        buildSlice(flip.back, state.width - i * sw, true),
+        Object.assign(document.createElement('div'), { className: 'flip-gloss' }),
+      );
+
+      strip.append(front, back);
+      frag.appendChild(strip);
+      strips.push(strip);
+    }
+
+    els.flipSheet.replaceChildren(frag);
+    return { strips, sw, n };
   }
 
   // Góc lật theo tiến trình 0..1, vuốt mượt hai đầu như tờ giấy thật
@@ -373,11 +419,43 @@
   function updateFlipVisual() {
     if (!flip) return;
     const p = clamp(flip.progress, 0, 1);
-    const angle = flip.dir === 'prev' ? -180 + 180 * easePaper(p) : -180 * easePaper(p);
-    const lift = Math.sin(Math.PI * p); // cao nhất khi tờ giấy dựng đứng
-    els.flipSheet.style.transform = `rotateY(${angle}deg)`;
-    els.flipSheet.style.setProperty('--curl', Math.pow(lift, 0.85).toFixed(3));
-    els.flipSheet.style.setProperty('--shade', (0.16 + 0.55 * lift).toFixed(3));
+    const eased = easePaper(p);
+    const bend = FLIP_BEND * Math.sin(Math.PI * p); // cong nhất khi tờ giấy dựng đứng
+    const isNext = flip.dir === 'next';
+    // Góc trung bình của tờ giấy và độ chênh giữa gáy với mép tự do
+    const base = isNext ? -180 * eased : -180 + 180 * eased;
+    const spread = (isNext ? -180 : 180) * bend;
+
+    const { strips, sw, n } = flip;
+    // Bóng đổ liên tục dọc tờ giấy: tính ở hai mép mỗi dải để gradient
+    // nối liền sang dải bên cạnh, không lộ ranh giới
+    const shadeAt = (u) => {
+      const a = clamp(base + spread * (u - 0.5), -180, 0) * Math.PI / 180;
+      return (1 - Math.abs(Math.cos(a))) * 0.5;
+    };
+
+    let x = 0;
+    let z = 0;
+    for (let i = 0; i < n; i++) {
+      const u = (i + 0.5) / n;
+      // Giấy không thể gập ngược qua mặt phẳng: kẹp trong [0, -180]
+      const angle = clamp(base + spread * (u - 0.5), -180, 0);
+      const rad = angle * Math.PI / 180;
+      const c = Math.cos(rad);
+      const s = Math.sin(rad);
+
+      const strip = strips[i];
+      strip.style.transform =
+        `translate3d(${x.toFixed(2)}px, 0, ${z.toFixed(2)}px) rotateY(${angle.toFixed(2)}deg)`;
+      strip.style.setProperty('--a0', shadeAt(i / n).toFixed(3));
+      strip.style.setProperty('--a1', shadeAt((i + 1) / n).toFixed(3));
+
+      // Nối tiếp dải sau vào đúng đầu dải trước
+      x += sw * c;
+      z -= sw * s;
+    }
+
+    const lift = Math.sin(Math.PI * p);
     if (els.flipShadow) els.flipShadow.style.opacity = (0.45 * lift).toFixed(3);
   }
 
@@ -413,7 +491,13 @@
 
     const from = state.page;
     const to = from + (dir === 'next' ? 1 : -1);
-    flip = { dir, from, to, progress: 0, target: 0, dragging: true, commit: false, raf: 0 };
+    flip = {
+      dir, from, to,
+      front: dir === 'next' ? from : to,
+      back: dir === 'next' ? to : from,
+      progress: 0, target: 0, dragging: true, commit: false, raf: 0,
+      strips: [], sw: 0, n: 0,
+    };
 
     els.pages.classList.add('no-anim');
     if (dir === 'next') {
@@ -421,10 +505,14 @@
       els.pages.style.transform = `translateX(${-to * (state.width + GAP)}px)`;
     }
 
-    els.flipFront.replaceChildren(clonePage(dir === 'next' ? from : to));
-    els.flipBack.replaceChildren(clonePage(dir === 'next' ? to : from));
+    Object.assign(flip, buildStrips());
     els.flipSheet.className = 'flip-sheet running';
+    const t0 = performance.now();
     updateFlipVisual();
+    void els.flipSheet.offsetWidth; // ép trình duyệt bố cục ngay để đo chi phí
+    const cost = performance.now() - t0;
+    if (cost > 40) stripCap = Math.max(10, stripCap - 2);
+    else if (cost < 14) stripCap = Math.min(18, stripCap + 1);
     return true;
   }
 
@@ -448,12 +536,8 @@
       els.pages.classList.remove('no-anim');
     }
     els.flipSheet.className = 'flip-sheet';
-    els.flipSheet.style.transform = '';
-    els.flipSheet.style.removeProperty('--shade');
-    els.flipSheet.style.removeProperty('--curl');
+    els.flipSheet.replaceChildren();
     if (els.flipShadow) els.flipShadow.style.opacity = '0';
-    els.flipFront.replaceChildren();
-    els.flipBack.replaceChildren();
   }
 
   function flipTo(target, dir) {
