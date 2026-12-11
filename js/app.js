@@ -13,6 +13,7 @@
     viewport: $('#viewport'),
     pages: $('#pages'),
     flipSheet: $('#flip-sheet'),
+    flipSheetPrev: $('#flip-sheet-prev'),
     flipShadow: $('#flip-shadow'),
     chapterTitle: $('#chapter-title'),
     pageStatus: $('#page-status'),
@@ -347,7 +348,9 @@
     Boolean(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   const canFlip = (dir) =>
-    dir === 'next' ? state.page < state.pages - 1 : state.page > 0;
+    dir === 'next'
+      ? state.page < state.pages - 1 || state.chapter < state.chapters.length - 1
+      : state.page > 0 || state.chapter > 0;
 
   // Tờ giấy đang lật được dựng từ nhiều dải dọc: mỗi dải xoay một góc
   // khác nhau nên cả mặt giấy cong thành cung thay vì chỉ mép cong.
@@ -382,7 +385,7 @@
     return slice;
   }
 
-  function makeStripBuilder(dir, from, to) {
+  function makeStripBuilder(dir, from, to, host) {
     const n = stripCount();
     const sw = state.width / n;
     const frontPage = dir === 'next' ? from : to;
@@ -414,7 +417,7 @@
         back.append(buildSlice(backPage, state.width - i * sw, true), glossBack);
 
         strip.append(front, back);
-        els.flipSheet.appendChild(strip);
+        host.appendChild(strip);
         strips.push({ el: strip, gloss: [glossFront, glossBack], g: '' });
       },
       finish() {
@@ -429,47 +432,66 @@
   const flipKey = (dir) =>
     [state.chapter, state.page, dir, state.pages, Math.round(state.width), state.fontSize].join(':');
 
-  let prebuilt = null;       // { key, builder } của lần lật kế tiếp
-  let prebuildId = 0;
-  let prebuildIsIdle = false;
+  const sheetFor = (dir) =>
+    (dir === 'next' || !els.flipSheetPrev ? els.flipSheet : els.flipSheetPrev);
+
+  let prebuilt = { next: null, prev: null }; // { key, builder } dựng sẵn cho mỗi chiều
+  const prebuildIds = { next: 0, prev: 0 };
+  const prebuildIsIdle = { next: false, prev: false };
   let prebuildTimer = 0;
 
-  function cancelPrebuild() {
-    if (!prebuildId) return;
-    if (prebuildIsIdle && 'cancelIdleCallback' in window) cancelIdleCallback(prebuildId);
-    else clearTimeout(prebuildId);
-    prebuildId = 0;
+  function cancelPrebuild(dir) {
+    const id = prebuildIds[dir];
+    if (!id) return;
+    if (prebuildIsIdle[dir] && 'cancelIdleCallback' in window) cancelIdleCallback(id);
+    else clearTimeout(id);
+    prebuildIds[dir] = 0;
+  }
+
+  function dropPrebuilt(dir) {
+    cancelPrebuild(dir);
+    prebuilt[dir] = null;
+    const host = sheetFor(dir);
+    if (host) host.replaceChildren();
   }
 
   // Dựng từng đợt nhỏ trong lúc rảnh, không chặn thao tác của người đọc
-  function pumpPrebuild(key, builder) {
+  function pumpPrebuild(dir, key, builder) {
     const run = (deadline) => {
-      prebuildId = 0;
-      if (!prebuilt || prebuilt.key !== key) return;
+      prebuildIds[dir] = 0;
+      const pb = prebuilt[dir];
+      if (!pb || pb.key !== key) return;
       let budget = 3;
       while (!builder.done && budget-- > 0 && (!deadline || deadline.timeRemaining() > 3)) {
         builder.step();
       }
-      if (!builder.done) pumpPrebuild(key, builder);
+      if (!builder.done) pumpPrebuild(dir, key, builder);
     };
     if ('requestIdleCallback' in window) {
-      prebuildIsIdle = true;
-      prebuildId = requestIdleCallback(run, { timeout: 1500 });
+      prebuildIsIdle[dir] = true;
+      prebuildIds[dir] = requestIdleCallback(run, { timeout: 1500 });
     } else {
-      prebuildIsIdle = false;
-      prebuildId = setTimeout(run, 120);
+      prebuildIsIdle[dir] = false;
+      prebuildIds[dir] = setTimeout(run, 120);
     }
   }
 
   function schedulePrebuild() {
     if (!els.flipSheet || flip || state.loading || reduceMotion()) return;
-    if (!canFlip('next')) return;
-    const key = flipKey('next');
-    if (prebuilt && prebuilt.key === key) return; // đã dựng sẵn (hoặc đang dựng)
-    cancelPrebuild();
-    els.flipSheet.replaceChildren();
-    prebuilt = { key, builder: makeStripBuilder('next', state.page, state.page + 1) };
-    pumpPrebuild(key, prebuilt.builder);
+    // dựng sẵn cả chiều tới lẫn chiều lùi, mỗi chiều một tờ riêng
+    for (const dir of ['next', 'prev']) {
+      if (!canFlip(dir)) {
+        if (prebuilt[dir]) dropPrebuilt(dir);
+        continue;
+      }
+      const key = flipKey(dir);
+      if (prebuilt[dir] && prebuilt[dir].key === key) continue; // đã dựng sẵn (hoặc đang dựng)
+      dropPrebuilt(dir);
+      const from = state.page;
+      const to = from + (dir === 'next' ? 1 : -1);
+      prebuilt[dir] = { key, builder: makeStripBuilder(dir, from, to, sheetFor(dir)) };
+      pumpPrebuild(dir, key, prebuilt[dir].builder);
+    }
   }
 
   function schedulePrebuildSoon() {
@@ -565,8 +587,11 @@
 
     const from = state.page;
     const to = from + (dir === 'next' ? 1 : -1);
+    // Ở mép chương thì tờ giấy vẫn lật như bình thường; chương kế được tải
+    // ngay khi thả tay để kịp hiện ra lúc tờ giấy lật xong.
+    const cross = dir === 'next' ? from === state.pages - 1 : from === 0;
     flip = {
-      dir, from, to,
+      dir, from, to, cross, fromChapter: state.chapter,
       front: dir === 'next' ? from : to,
       back: dir === 'next' ? to : from,
       progress: 0, target: 0, dragging: true, commit: false, raf: 0,
@@ -581,28 +606,32 @@
 
     // Dùng tờ giấy đã dựng sẵn nếu đúng trang, không thì dựng ngay
     const key = flipKey(dir);
+    const sheet = sheetFor(dir);
+    const pb = prebuilt[dir];
     const ready = Boolean(
-      prebuilt && prebuilt.key === key
-      && prebuilt.builder.strips.every((s) => s.el.isConnected),
+      pb && pb.key === key
+      && pb.builder.strips.every((s) => s.el.isConnected),
     );
     let builder;
     if (ready) {
-      builder = prebuilt.builder;
+      builder = pb.builder;
     } else {
-      els.flipSheet.replaceChildren();
-      builder = makeStripBuilder(dir, from, to);
+      sheet.replaceChildren();
+      builder = makeStripBuilder(dir, from, to, sheet);
     }
-    prebuilt = null;
-    cancelPrebuild();
+    prebuilt[dir] = null;
+    cancelPrebuild(dir);
+    // tờ dựng sẵn của chiều ngược lại không còn khớp trang hiện tại
+    dropPrebuilt(dir === 'next' ? 'prev' : 'next');
     builder.finish();
     flip.strips = builder.strips;
     flip.sw = builder.sw;
     flip.n = builder.n;
 
-    els.flipSheet.className = 'flip-sheet running';
+    sheet.className = 'flip-sheet running';
     const t0 = performance.now();
     updateFlipVisual();
-    void els.flipSheet.offsetWidth; // ép trình duyệt bố cục ngay để đo chi phí
+    void sheet.offsetWidth; // ép trình duyệt bố cục ngay để đo chi phí
     const cost = performance.now() - t0;
     // chỉ chỉnh số dải khi phải dựng từ đầu; dùng bản dựng sẵn thì chi phí vô nghĩa
     if (!ready) {
@@ -617,6 +646,15 @@
     flip.dragging = false;
     flip.commit = commit;
     flip.target = commit ? 1 : 0;
+    // Lật qua mép chương: tải chương kế ngay, ẩn sau tờ giấy đang lật
+    if (commit && flip.cross && !flip.chapterQueued) {
+      flip.chapterQueued = true;
+      const dir = flip.cross;
+      const target = dir === 'next' ? flip.fromChapter + 1 : flip.fromChapter - 1;
+      if (target >= 0 && target < state.chapters.length) {
+        loadChapter(target, dir === 'next' ? 0 : 'last');
+      }
+    }
     ensureFlipLoop();
   }
 
@@ -624,15 +662,17 @@
     const f = flip;
     flip = null;
     if (f.commit) {
-      setPage(f.to, { instant: true });
+      // lật qua chương thì loadChapter đã tự đặt trang mới
+      if (!f.cross) setPage(f.to, { instant: true });
     } else {
       els.pages.classList.add('no-anim');
       applyTransform();
       void els.pages.offsetWidth; // chốt vị trí cũ trước khi bật lại transition
       els.pages.classList.remove('no-anim');
     }
-    els.flipSheet.className = 'flip-sheet';
-    els.flipSheet.replaceChildren();
+    const sheet = sheetFor(f.dir);
+    sheet.className = 'flip-sheet';
+    sheet.replaceChildren();
     if (els.flipShadow) els.flipShadow.style.opacity = '0';
     schedulePrebuildSoon();
   }
@@ -650,13 +690,19 @@
   function goNext() {
     if (state.loading || flip) return;
     if (state.page < state.pages - 1) flipTo(state.page + 1, 'next');
-    else if (state.chapter < state.chapters.length - 1) loadChapter(state.chapter + 1, 0);
+    else if (state.chapter < state.chapters.length - 1) {
+      if (reduceMotion() || !els.flipSheet || !startFlip('next')) loadChapter(state.chapter + 1, 0);
+      else endFlip(true);
+    }
   }
 
   function goPrev() {
     if (state.loading || flip) return;
     if (state.page > 0) flipTo(state.page - 1, 'prev');
-    else if (state.chapter > 0) loadChapter(state.chapter - 1, 'last');
+    else if (state.chapter > 0) {
+      if (reduceMotion() || !els.flipSheet || !startFlip('prev')) loadChapter(state.chapter - 1, 'last');
+      else endFlip(true);
+    }
   }
 
   /* ---------------- hash / khôi phục vị trí ---------------- */
