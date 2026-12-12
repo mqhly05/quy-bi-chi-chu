@@ -1,7 +1,7 @@
 /* Service worker cho Quỷ bí chi chủ – đọc offline.
    Tự sinh bởi build-sw.py; đừng sửa tay. */
-const VERSION = 'd1ca27ab';
-const CACHE = 'qbcq-d1ca27ab';
+const VERSION = '6af063af';
+const CACHE = 'qbcq-6af063af';
 
 // Toàn bộ file của trang (HTML, CSS, JS, font, ảnh, các chương truyện...)
 const PRECACHE = [

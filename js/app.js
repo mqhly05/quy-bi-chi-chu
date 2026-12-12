@@ -357,9 +357,9 @@
   const FLIP_BEND = 0.92; // độ cong giữa tờ giấy khi lật (0 = phẳng)
   // Nhiều dải hơn thì mặt cong mượt hơn, không lộ từng mảnh.
   // stripCap tự hạ xuống nếu máy xử lý không kịp (mỗi dải là một bản sao nội dung).
-  let stripCap = 64;
+  let stripCap = 40;
   const stripCount = () =>
-    Math.min(clamp(Math.round(state.width / 26), 32, 64), stripCap);
+    Math.min(clamp(Math.round(state.width / 32), 20, 40), stripCap);
 
   // Nhân bản một trang rồi cắt ra một lát nội dung cho dải thứ i
   function buildSlice(pageIndex, offsetX, mirror) {
@@ -496,7 +496,7 @@
 
   function schedulePrebuildSoon() {
     clearTimeout(prebuildTimer);
-    prebuildTimer = setTimeout(schedulePrebuild, 500);
+    prebuildTimer = setTimeout(schedulePrebuild, 120);
   }
 
   // Góc lật theo tiến trình 0..1, vuốt mượt hai đầu như tờ giấy thật
@@ -635,8 +635,8 @@
     const cost = performance.now() - t0;
     // chỉ chỉnh số dải khi phải dựng từ đầu; dùng bản dựng sẵn thì chi phí vô nghĩa
     if (!ready) {
-      if (cost > 40) stripCap = Math.max(32, stripCap - 4);
-      else if (cost < 12) stripCap = Math.min(64, stripCap + 1);
+      if (cost > 40) stripCap = Math.max(20, stripCap - 4);
+      else if (cost < 12) stripCap = Math.min(40, stripCap + 1);
     }
     return true;
   }
@@ -649,7 +649,7 @@
     // Lật qua mép chương: tải chương kế ngay, ẩn sau tờ giấy đang lật
     if (commit && flip.cross && !flip.chapterQueued) {
       flip.chapterQueued = true;
-      const dir = flip.cross;
+      const dir = flip.dir; // flip.cross chỉ là cờ boolean, hướng nằm ở flip.dir
       const target = dir === 'next' ? flip.fromChapter + 1 : flip.fromChapter - 1;
       if (target >= 0 && target < state.chapters.length) {
         loadChapter(target, dir === 'next' ? 0 : 'last');
